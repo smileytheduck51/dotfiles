@@ -1,8 +1,4 @@
 #!/bin/dash
-# i3 docs say never to use anything like this in the real world
-# but i want to go ahead and bake in the shell scripts i've already written
-# they can't tell me what to do lol
-
 # TODO
 # immediate responsiveness on dpms, mpc
 #   change $refresh_i3status, handle kill signals in here

@@ -1,6 +1,6 @@
-## dotfiles
+# dotfiles
 I've spent a lot of time working on customizing my Linux setup, and I've learned some shell scripting and various other things along the way. Making this repository to show that I'm still here and haven't given up coding yet lol
 
-# mybar.sh
+### mybar.sh
 This is a POSIX compatible bourne shell script for i3status. i3status has a very limited set of features. I used to add features to it (e.g. displaying current song name with $(mpc status)) by having a shell script constantly run in the background, writing to a file in tmpfs (usually $XDG_RUNTIME_DIR), then having i3status read from that file. As one can imagine, it became a bit of an eyesore to manage lots of tiny shell scripts floating around my .config directory, so I looked up the i3bar api and decided to write something to replace i3status. An added benefit is I can now have conditional logic for things like colors: turn red above a certain threshold, then turn urgent above another threshold.
 At it's core, this is really just something which sends out json data every second. It did force me to learn decent dash scripting and a bit more of Linux's filesystem beyond the $HOME directory though. The i3status devs also don't provide a fleshed out example of what a custom shell script for i3bar's api could look like, so hopefully this can serve as an example.

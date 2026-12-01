@@ -1,12 +1,19 @@
 #!/bin/dash
+
 # TODO
+# check "buttbutt" in quick-notes (written by claude)
 # immediate responsiveness on dpms, mpc
 #   change $refresh_i3status, handle kill signals in here
-# remove local? subshell from command substitution
-# parse i3bar api again. add urgent to things
-# fontawesome icons?
+# cleanup use of local? subshell from command substitution
+#   make it consistent at least lmao
 
-color_good="4ACA4B"
+# KNOWN ISSUES
+# song names with "" in them
+#   use sed ig, cant have ts break when listening to "Heroes" by David Bowie
+# echo just as a whole
+#   move to printf. echo has undefined behavior across shells
+
+color_good="#9E9E9E"
 color_degraded="#F0F072"
 color_bad="#FF0000"
 color_green="#00FF00"
@@ -27,20 +34,19 @@ main() {
 EOF
 
     while :; do
-
         cpu_util_update
 
-        echo ',[
-        { '$(s_mpc)' },
-        { '$(s_disk)' },
-        { '$(s_ram)' },
-        { '$(s_cpu)' },
-        { '$(s_wifi)' },
-        { '$(s_vol)' },
-        { '$(s_bat)' },
-        { '$(s_dpms)' },
-        { '$(s_date)'  }
-        ]'
+        echo ",[
+        { $(s_mpc) },
+        { $(s_disk) },
+        { $(s_ram) },
+        { $(s_cpu) },
+        { $(s_wifi) },
+        { $(s_vol) },
+        { $(s_bat) },
+        { $(s_dpms) },
+        { $(s_date)  }
+        ]"
         sleep 1
     done
 }
@@ -50,8 +56,11 @@ s_disk() {
     $(df -H /dev/nvme0n1p5 | sed -n '2p;2q')
 EOF
 
-    full_text="/ $use_perc ($avail free)"
-    color=$color_white
+    avail=${avail%G}
+    full_text="/ $use_perc ($avail GB)"
+
+    color=$color_good
+    [ $avail -lt 10 ] && color=$color_degraded
     echo -n '
         "full_text": "'$full_text'",
         "color": "'$color'"
@@ -100,6 +109,8 @@ s_vol() {
 }
 
 s_bat() {
+    local full_text color urgent
+
     read -r capacity < /sys/class/power_supply/BAT1/capacity
     read -r status < /sys/class/power_supply/BAT1/status
 
@@ -109,15 +120,18 @@ s_bat() {
         full_text="BAT $capacity%"
     fi
 
-    if [ $capacity -lt 30 ]; then
+    urgent=false
+    color=$color_white
+    if [ $capacity -lt 10 ]; then
+        urgent=true
+    elif [ $capacity -lt 30 ]; then
         color=$color_bad
-    else
-        color=$color_white
     fi
 
     echo -n '
         "full_text": "'$full_text'",
-        "color": "'$color'"
+        "color": "'$color'",
+        "urgent": "'$urgent'"
     '
 }
 
@@ -126,14 +140,17 @@ s_ram() {
         $(sed -n '3p;3q' /proc/meminfo)
 EOF
 
-    #kibibytes to gigabytes
+    #Kibibytes to Megabytes*10
     mem_avail=$((mem_avail << 10))
     mem_avail=${mem_avail%???????}
 
     # evaluating color before we turn mem_avail to a float
 
     color=$color_good
-    if [ $mem_avail -lt 200 ]; then
+    urgent=false
+    if [ $mem_avail -lt 100 ]; then
+        urgent=true
+    elif [ $mem_avail -lt 250 ]; then
         color=$color_bad
     fi
 
@@ -142,11 +159,12 @@ EOF
         4) mem_avail=${mem_avail%??}.${mem_avail#??};;
     esac
 
-    full_text="$mem_avail gb free"
+    full_text="ram $mem_avail GB"
 
     echo -n '
         "full_text": "'$full_text'",
-        "color": "'$color'"
+        "color": "'$color'",
+        "urgent": "'$urgent'"
     '
 }
 
@@ -155,7 +173,7 @@ cpu_util_info() {
     read -r unused tuser tnice tsystem tidle tiowait tirq tsoftirq tsteal tguest tguest_nice < /proc/stat
 
     tidle=$((tidle + tiowait))
-    tnonidle=$((tuser + tnice + tsystem + tirq + tsoftirq + tsteal_))
+    tnonidle=$((tuser + tnice + tsystem + tirq + tsoftirq + tsteal))
     ttotal=$((tidle + tnonidle))
 
     echo $ttotal' '$tidle
@@ -186,9 +204,9 @@ s_cpu() {
     temp="${temp%???}"
 
     color=$color_good
-    urgent="false"
-    if [ $temp -ge 95]; then
-        $urgent="true"
+    urgent=false
+    if [ $temp -ge 95 ]; then
+        urgent=true
     elif [ $temp -ge 80 ]; then
         color=$color_bad
     fi

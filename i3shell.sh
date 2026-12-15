@@ -1,19 +1,18 @@
 #!/bin/dash
+#
+# default values, at the top for your convenience
+def_color="#9E9E9E"
+def_background="#000000"
+def_border="#000000"
+def_border_top=1
+def_border_right=1
+def_border_bottom=1
+def_border_left=1
+def_align="center"
+def_separator=true
+def_separator_block_width=9
+def_markup="none"
 
-# TODO
-# check "buttbutt" in quick-notes (written by claude)
-# immediate responsiveness on dpms, mpc
-#   change $refresh_i3status, handle kill signals in here
-# cleanup use of local? subshell from command substitution
-#   make it consistent at least lmao
-
-# KNOWN ISSUES
-# song names with "" in them
-#   use sed ig, cant have ts break when listening to "Heroes" by David Bowie
-# echo just as a whole
-#   move to printf. echo has undefined behavior across shells
-
-color_good="#9E9E9E"
 color_degraded="#F0F072"
 color_bad="#FF0000"
 color_green="#00FF00"
@@ -22,52 +21,49 @@ color_white="#FFFFFF"
 
 main() {
     # required version header
-    echo '{ "version": 1, "click_events": false }'
+    printf '{ "version": 1, "click_events": false }'
     # begin the endless array
-    echo '['
+    printf '['
     # send the first array of blocks for a simple loop
-    echo '[]'
-
-    # get an initial reading on cpu util
-    read -r ptotal pidle << EOF
-        $(cpu_util_info)
-EOF
+    printf '[]'
 
     while :; do
-        cpu_util_update
-
-        echo ",[
-        { $(s_mpc) },
-        { $(s_disk) },
-        { $(s_ram) },
-        { $(s_cpu) },
-        { $(s_wifi) },
-        { $(s_vol) },
-        { $(s_bat) },
-        { $(s_dpms) },
-        { $(s_date)  }
-        ]"
-        sleep 1
+        printf ',['
+        for update in \
+             "s_mpc" \
+            "s_disk" \
+            "s_ram" \
+            "s_cpu" \
+            "s_wifi" \
+            "s_vol" \
+            "s_bat" \
+            "s_dpms" \
+            "s_date"
+        do
+            $update
+            json_block
+        done
+        printf '{ "full_text": "" }]'
+        sleep 1 & wait "$!"
+        trap "continue" USR1
     done
 }
 
 s_disk() {
-    read -r trash trash trash avail use_perc trash << EOF
-    $(df -H /dev/nvme0n1p5 | sed -n '2p;2q')
+    local no avail use_perc
+
+    { read -r no; read -r avail use_perc; } << EOF
+        $(df --output=avail,pcent --block-size=1KB)
 EOF
 
-    avail=${avail%G}
+    avail=${avail%??????}
+    [ $avail -le 10 ] && urgent=true
     full_text="/ $use_perc ($avail GB)"
-
-    color=$color_good
-    [ $avail -lt 10 ] && color=$color_degraded
-    echo -n '
-        "full_text": "'$full_text'",
-        "color": "'$color'"
-    '
 }
 
 s_wifi() {
+    local name strength
+
     while read -r key value; do
         [ $key = "SSID:" ] && name=$value
         [ $key = "signal:" ] && strength=$value
@@ -75,7 +71,7 @@ s_wifi() {
     $(iw dev wlan0 link)
 EOF
 
-    full_text="W: $strength @ $name"
+    [ -z $strength ] && full_text="W: Down" || full_text=$(json_escape "W: $strength @ $name")
 
     if [ ${strength%????} -gt -67 ]; then
         color=$color_green
@@ -84,14 +80,11 @@ EOF
     else
         color=$color_bad
     fi
-
-    echo -n '
-        "full_text": "'$full_text'",
-        "color": "'$color'"
-    '
 }
 
 s_vol() {
+    local port vol
+
     if [ "$(pactl get-sink-mute @DEFAULT_SINK@)" = "Mute: yes" ]; then
         full_text="MUTED"
         color=$color_degraded
@@ -101,15 +94,10 @@ s_vol() {
         full_text="$port $vol"
         color=$color_white
     fi
-
-    echo -n '
-        "full_text": "'$full_text'",
-        "color": "'$color'"
-    '
 }
 
 s_bat() {
-    local full_text color urgent
+    local capacity status
 
     read -r capacity < /sys/class/power_supply/BAT1/capacity
     read -r status < /sys/class/power_supply/BAT1/status
@@ -120,23 +108,18 @@ s_bat() {
         full_text="BAT $capacity%"
     fi
 
-    urgent=false
     color=$color_white
     if [ $capacity -lt 10 ]; then
         urgent=true
     elif [ $capacity -lt 30 ]; then
         color=$color_bad
     fi
-
-    echo -n '
-        "full_text": "'$full_text'",
-        "color": "'$color'",
-        "urgent": "'$urgent'"
-    '
 }
 
 s_ram() {
-    read -r discard mem_avail discard << EOF
+    local no mem_avail num trim
+
+    read -r no mem_avail no << EOF
         $(sed -n '3p;3q' /proc/meminfo)
 EOF
 
@@ -145,46 +128,33 @@ EOF
     mem_avail=${mem_avail%???????}
 
     # evaluating color before we turn mem_avail to a float
-
-    color=$color_good
-    urgent=false
     if [ $mem_avail -lt 100 ]; then
         urgent=true
-    elif [ $mem_avail -lt 250 ]; then
+    elif [ $mem_avail -lt 200 ]; then
         color=$color_bad
     fi
 
     case ${#mem_avail} in
-        3) mem_avail=${mem_avail%??}.${mem_avail#?};;
         4) mem_avail=${mem_avail%??}.${mem_avail#??};;
+        3) mem_avail=${mem_avail%??}.${mem_avail#?};;
+        2) mem_avail=0.$mem_avail;;
+        1) mem_avail=0.0$mem_avail;;
     esac
 
     full_text="ram $mem_avail GB"
-
-    echo -n '
-        "full_text": "'$full_text'",
-        "color": "'$color'",
-        "urgent": "'$urgent'"
-    '
 }
 
-cpu_util_info() {
+s_cpu() {
+    local no tuser tnice tsystem tiowait tirq tsoftirq tsteal tguest tguest_nice
+    local tnonidle totald idled cidle ctotal cutil temp num trim
+
+    # calculating cpu utilization
     # t prefix to ignore reserved words
-    read -r unused tuser tnice tsystem tidle tiowait tirq tsoftirq tsteal tguest tguest_nice < /proc/stat
+    read -r no tuser tnice tsystem cidle tiowait tirq tsoftirq tsteal tguest tguest_nice < /proc/stat
 
-    tidle=$((tidle + tiowait))
+    cidle=$((cidle + tiowait))
     tnonidle=$((tuser + tnice + tsystem + tirq + tsoftirq + tsteal))
-    ttotal=$((tidle + tnonidle))
-
-    echo $ttotal' '$tidle
-}
-
-cpu_util_update() {
-    local ctotal cidle totald idled
-
-    read -r ctotal cidle << EOF
-    $(cpu_util_info)
-EOF
+    ctotal=$((cidle + tnonidle))
 
     totald=$((ctotal - ptotal))
     idled=$((cidle - pidle))
@@ -192,19 +162,18 @@ EOF
     ptotal=$ctotal
     pidle=$cidle
 
-    cutil=$(echo "scale = 3; (($totald - $idled)/$totald)*100" | bc)
-    #this is kinda jank, but i cannot figure out why bc is being so wonky about its scale
-    cutil=${cutil%'00'}
-}
+    # we need to calculate ((totald-idled)/totald)*100
+    # but dash only has int math
+    # so we multiply the numerator to get more precision, divide, then truncate
+    cutil=$((((totald-idled)*1000)/totald))
+    num=${#cutil}
+    while [ $num -gt 1 ]; do trim=$trim?; num=$((n-1)); done
+    cutil=${cutil%?}.${cutil#$trim}
 
-s_cpu() {
-    local full_text color urgent temp 
-
+    # reading cpu temp
     read -r temp < /sys/class/thermal/thermal_zone0/temp
     temp="${temp%???}"
 
-    color=$color_good
-    urgent=false
     if [ $temp -ge 95 ]; then
         urgent=true
     elif [ $temp -ge 80 ]; then
@@ -212,58 +181,26 @@ s_cpu() {
     fi
 
     full_text="cpu $cutil%, $temp C"
-
-    echo -n '
-        "full_text": "'$full_text'",
-        "color": "'$color'",
-        "urgent": "'$urgent'"
-    '
 }
 
 s_date() {
-    local full_text
-
     full_text=$(date +"%a, %b%d %H:%M")
-
-    echo -n '
-        "full_text": "'$full_text'"
-    '
+    color=$color_white
 }
 
 s_mpc() {
-    local full_text color short_text
-
     short_text=$(mpc status " \[%state%\]")
 
     full_text=$(mpc current)
-    full_text=${full_text#*/}$short_text
+    full_text=$(json_escape "${full_text#*/}$short_text")
 
     color=$color_purple
-
-    echo -n '
-        "full_text": "'$full_text'",
-        "short_text": "'$short_text'",
-        "color": "'$color'"
-    '
 }
 
 s_dpms() {
-    local full_text color
-
     read -r full_text < $XDG_RUNTIME_DIR/i3/xsslock-state
-    if [ "$full_text" = 'dpms ON' ]; then
-        color=$color_good
-    else
-        color=$color_degraded
-    fi
-
-    echo -n '
-        "full_text": "'$full_text'",
-        "color": "'$color'"
-    '
+    [ "$full_text" = '!dpms OFF!' ] && color=$color_degraded
 }
-
-main "$@"
 
 # an example of a json block with all possible settings modified
 #    {
@@ -285,3 +222,34 @@ main "$@"
 #        "separator_block_width": 9,
 #        "markup": "none"
 #    }
+
+json_block() {
+    #only thing that HAS to be defined is $full_text
+    #everything else has default values which are defined at start of program
+    printf '{ "full_text": "%s", "short_text": "%s", "color": "%s", "background" : "%s", "border": "%s", "border_top": %s, "border_right": %s, "border_bottom": %s, "border_left": %s, "min_width": "%s", "align": "%s", "urgent": %s, "name": "%s", "instance": "%s", "separator": %s, "separator_block_width": %s, "markup": "%s" },' \
+    "${full_text:?}" \
+    "${short_text:-$full_text}" \
+    "${color:-$def_color}" \
+    "${background:-$def_background}" \
+    "${border:-$def_border}" \
+    "${border_top:-$def_border_top}" \
+    "${border_right:-$def_border_right}" \
+    "${border_bottom:-$def_border_bottom}" \
+    "${border_left:-$def_border_left}" \
+    "${min_width}" \
+    "${align:-$def_align}" \
+    "${urgent:-"false"}" \
+    "${name:-"undefined"}" \
+    "${instance:-"undefined"}" \
+    "${separator:-$def_separator}" \
+    "${separator_block_width:-$def_separator_block_width}" \
+    "${markup:-$def_markup}"
+
+    #i tested with a shell script, global faster than positional vars
+    unset full_text short_text color background border border_top border_right border_bottom border_left min_width align urgent name instance separator separator_block_width markup
+}
+
+json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+main "$@"
+
